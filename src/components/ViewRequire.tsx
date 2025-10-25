@@ -8,9 +8,14 @@ import type {
   EventDropArg,
   EventApi,
   ViewMountArg,
+  DateSelectArg,
+  EventInput,
 } from '@fullcalendar/core'
-import { employeesList, events } from '../data/data-require-7'
+import { employeesList, events as initialEvents } from '../data/data-require-7'
 import DateRangeSidebar from './DateRangeSidebar'
+import EventModal from './EventModal'
+import EventDetailsModal from './EventDetailsModal'
+import useKeyboardShortcuts from '../hooks/useKeyboardShortcuts'
 
 const ViewRequire: React.FC = () => {
   const calendarRef = useRef<FullCalendar>(null)
@@ -23,16 +28,106 @@ const ViewRequire: React.FC = () => {
   // Employee state
   const [employees, setEmployees] = useState(employeesList)
 
+  // Events state
+  const [events, setEvents] = useState<EventInput[]>(initialEvents)
+
+  // Modal states
+  const [isEventModalOpen, setIsEventModalOpen] = useState(false)
+  const [isEventDetailsModalOpen, setIsEventDetailsModalOpen] = useState(false)
+  const [selectedEvent, setSelectedEvent] = useState<EventInput | null>(null)
+  const [modalDefaultStart, setModalDefaultStart] = useState<Date | undefined>()
+  const [modalDefaultEnd, setModalDefaultEnd] = useState<Date | undefined>()
+
+  // Event CRUD handlers
+  const handleCreateEvent = (eventData: EventInput) => {
+    setEvents(prev => [...prev, eventData])
+  }
+
+  const handleUpdateEvent = (eventData: EventInput) => {
+    setEvents(prev =>
+      prev.map(event => (event.id === eventData.id ? eventData : event))
+    )
+  }
+
+  const handleDeleteEvent = (eventId: string) => {
+    setEvents(prev => prev.filter(event => event.id !== eventId))
+  }
+
+  // Modal handlers
+  const openCreateEventModal = (start?: Date, end?: Date) => {
+    setSelectedEvent(null)
+    setModalDefaultStart(start)
+    setModalDefaultEnd(end)
+    setIsEventModalOpen(true)
+  }
+
+  const openEditEventModal = () => {
+    setIsEventDetailsModalOpen(false)
+    setIsEventModalOpen(true)
+  }
+
+  const closeEventModal = () => {
+    setIsEventModalOpen(false)
+    setSelectedEvent(null)
+    setModalDefaultStart(undefined)
+    setModalDefaultEnd(undefined)
+  }
+
+  const closeEventDetailsModal = () => {
+    setIsEventDetailsModalOpen(false)
+    setSelectedEvent(null)
+  }
+
+  // Date/Time slot selection handler
+  const handleDateSelect = (selectInfo: DateSelectArg) => {
+    const selectedEmployee = employees.find(emp => emp.checked)
+    if (!selectedEmployee) {
+      alert('Please select at least one employee first')
+      return
+    }
+
+    openCreateEventModal(selectInfo.start, selectInfo.end)
+  }
+
   const handleEventClick = (info: EventClickArg) => {
-    console.log(`Event: ${info.event.title}`)
+    const eventData: EventInput = {
+      id: info.event.id,
+      title: info.event.title,
+      start: info.event.start?.toISOString(),
+      end: info.event.end?.toISOString(),
+      resourceId: info.event.getResources()[0]?.id,
+      backgroundColor: info.event.backgroundColor,
+    }
+    setSelectedEvent(eventData)
+    setIsEventDetailsModalOpen(true)
   }
 
   const handleEventDrop = (info: EventDropArg) => {
     console.log(`Event moved to ${info.event.start}`)
+    // Update the event in state
+    const updatedEvent: EventInput = {
+      id: info.event.id,
+      title: info.event.title,
+      start: info.event.start?.toISOString(),
+      end: info.event.end?.toISOString(),
+      resourceId: info.event.getResources()[0]?.id,
+      backgroundColor: info.event.backgroundColor,
+    }
+    handleUpdateEvent(updatedEvent)
   }
 
   const handleEventResize = (info: { event: EventApi }) => {
     console.log(`Event resized. New end time: ${info.event.end}`)
+    // Update the event in state
+    const updatedEvent: EventInput = {
+      id: info.event.id,
+      title: info.event.title,
+      start: info.event.start?.toISOString(),
+      end: info.event.end?.toISOString(),
+      resourceId: info.event.getResources()[0]?.id,
+      backgroundColor: info.event.backgroundColor,
+    }
+    handleUpdateEvent(updatedEvent)
   }
 
   const handleStartDateChange = (date: Date | null) => {
@@ -111,6 +206,48 @@ const ViewRequire: React.FC = () => {
     setView(viewInfo.view.type)
     console.log('View changed to:', newViewName, 'Type:', viewInfo.view.type)
   }
+
+  // Keyboard shortcuts
+  useKeyboardShortcuts({
+    shortcuts: [
+      {
+        key: 'n',
+        ctrlKey: true,
+        callback: () => {
+          if (!isEventModalOpen && !isEventDetailsModalOpen) {
+            openCreateEventModal()
+          }
+        },
+      },
+      {
+        key: 'Delete',
+        callback: () => {
+          if (selectedEvent && isEventDetailsModalOpen) {
+            handleDeleteEvent(selectedEvent.id as string)
+            closeEventDetailsModal()
+          }
+        },
+      },
+      {
+        key: 'Backspace',
+        callback: () => {
+          if (selectedEvent && isEventDetailsModalOpen) {
+            handleDeleteEvent(selectedEvent.id as string)
+            closeEventDetailsModal()
+          }
+        },
+      },
+      {
+        key: 'Enter',
+        callback: () => {
+          if (selectedEvent && isEventDetailsModalOpen) {
+            openEditEventModal()
+          }
+        },
+      },
+    ],
+    enabled: !isEventModalOpen, // Disable when modal is open to allow normal typing
+  })
 
   const numberDays =
     startDate && endDate
@@ -202,11 +339,14 @@ const ViewRequire: React.FC = () => {
             .map(emp => ({ ...emp, title: emp.name }))}
           events={filteredEvents}
           height={view === 'require7' ? 'calc(100vh - 2rem)' : 'auto'}
+          selectable={true}
+          selectMirror={true}
           editable={true}
           droppable={true}
           eventClick={handleEventClick}
           eventDrop={handleEventDrop}
           eventResize={handleEventResize}
+          select={handleDateSelect}
           viewDidMount={handleViewChange}
           validRange={{
             start: startDate || undefined,
@@ -219,6 +359,28 @@ const ViewRequire: React.FC = () => {
           }}
         />
       </div>
+
+      {/* Event Modal */}
+      <EventModal
+        isOpen={isEventModalOpen}
+        onClose={closeEventModal}
+        onSave={selectedEvent ? handleUpdateEvent : handleCreateEvent}
+        onDelete={selectedEvent ? handleDeleteEvent : undefined}
+        event={selectedEvent}
+        employees={employees}
+        defaultStart={modalDefaultStart}
+        defaultEnd={modalDefaultEnd}
+      />
+
+      {/* Event Details Modal */}
+      <EventDetailsModal
+        isOpen={isEventDetailsModalOpen}
+        onClose={closeEventDetailsModal}
+        onEdit={openEditEventModal}
+        onDelete={handleDeleteEvent}
+        event={selectedEvent}
+        employees={employees}
+      />
     </div>
   )
 }
